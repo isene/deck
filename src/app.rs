@@ -178,6 +178,9 @@ pub struct App {
     /// A prompt was read inside the running turn, and Claude has not
     /// written since.
     asked: bool,
+    /// Where the last reply under a prompt starts in the turn's `said`,
+    /// while that reply is the latest thing Claude did.
+    said_cut: Option<usize>,
     /// How hard Claude thinks: settings.json's effortLevel at start, then
     /// the last /effort sent. Claude Code does not say it in its stream.
     effort: String,
@@ -700,6 +703,7 @@ impl App {
             model: last.model,
             picked: None,
             asked: false,
+            said_cut: None,
             effort: settings_effort(),
             version: String::new(),
             context: last.context,
@@ -794,6 +798,7 @@ impl App {
                     status = true;
                 }
                 Event::Tool { id, name, what, input } => {
+                    self.said_cut = None;
                     self.step = Instant::now();
                     self.log.push(Line::Tool(Tool { id, name, what, input, failed: None, output: String::new() }));
                     log = true;
@@ -817,6 +822,7 @@ impl App {
                     self.asked = false;
                     self.step = Instant::now();
                     if let Some(turn) = self.turns.last_mut() {
+                        self.said_cut = Some(turn.said.as_ref().map_or(0, String::len));
                         turn.said = Some(match turn.said.take() {
                             Some(s) => format!("{s}\n\n{t}"),
                             None => t,
@@ -825,11 +831,20 @@ impl App {
                     answer = true;
                 }
                 Event::Note(t) => {
+                    self.said_cut = None;
                     self.step = Instant::now();
                     self.log.push(Line::Note(t));
                     log = true;
                 }
                 Event::Rewrite(t) => {
+                    // The reply sent back was shown under a prompt: it goes to
+                    // the log like any other answer a stop hook returned.
+                    if let (Some(cut), Some(turn)) = (self.said_cut.take(), self.turns.last_mut()) {
+                        if let Some(old) = unsay(&mut turn.said, cut) {
+                            self.log.push(Line::Note(old));
+                            answer = true;
+                        }
+                    }
                     self.log.push(Line::Rewrite(t));
                     log = true;
                 }
@@ -913,6 +928,7 @@ impl App {
                         self.flash = Some(format!("on the clipboard: {cmd}"));
                     }
                     self.asked = false;
+                    self.said_cut = None;
                     fresh = end_turn(&mut self.turns, text, failed, self.turn_end);
                     self.turn_end = self.log.len();
                     answer = true;
@@ -2340,6 +2356,19 @@ fn afresh(before: &str, after: &str, rows: usize) -> String {
     format!("{before}\n{}", new.join("\n"))
 }
 
+/// Takes the reply that starts at byte `cut` off `said` and returns it.
+fn unsay(said: &mut Option<String>, cut: usize) -> Option<String> {
+    let s = said.take()?;
+    if cut > s.len() || !s.is_char_boundary(cut) {
+        *said = Some(s);
+        return None;
+    }
+    let old = s[cut..].trim_start().to_string();
+    let kept = s[..cut].trim_end();
+    *said = (!kept.is_empty()).then(|| kept.to_string());
+    Some(old)
+}
+
 fn end_turn(turns: &mut Vec<Turn>, text: String, failed: bool, log_at: usize) -> bool {
     if turns.last().is_some_and(|t| t.answer.is_some()) {
         if text.trim().is_empty() {
@@ -3380,6 +3409,17 @@ mod tests {
         let mut t = Turn { prompt: "build it\ncan I close chrome?".into(), answer: None, said: Some("Yes, you can.".into()), failed: false, log_at: 0, drawn: None, at: 0 };
         let text = crust::strip_ansi(&turn_text(&mut t, 80));
         assert_eq!(text, "› build it\n› can I close chrome?\n\nYes, you can.\n\n…");
+    }
+
+    #[test]
+    fn a_reply_a_stop_hook_sent_back_leaves_the_answers() {
+        let mut said = Some("- **raw** first answer".to_string());
+        assert_eq!(unsay(&mut said, 0).as_deref(), Some("- **raw** first answer"));
+        assert_eq!(said, None);
+        // An earlier reply in the same turn stays.
+        let mut said = Some("Yes, you can.\n\n- **raw** first answer".to_string());
+        assert_eq!(unsay(&mut said, "Yes, you can.".len()).as_deref(), Some("- **raw** first answer"));
+        assert_eq!(said.as_deref(), Some("Yes, you can."));
     }
 
     #[test]

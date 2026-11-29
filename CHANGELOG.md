@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.84 (2026-11-29)
+
+- An answer that a stop hook sent back no longer stays in the answer
+  pane as raw markdown. It happened when a prompt sent with C-Enter was
+  read inside the turn: the first answer counted as the reply to that
+  prompt and stayed above the rewrite.
+
 ## 0.1.83 (2026-11-29)
 
 - An idle wake that changed nothing no longer sends the cursor again.
