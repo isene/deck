@@ -201,7 +201,7 @@ pub struct App {
     busy: Option<Instant>,
     /// Since when Claude has been idle and running; None once paused.
     quiet: Option<Instant>,
-    /// How long idle before Claude is paused: DECK_PARK seconds, else 600.
+    /// How long idle before Claude is paused: DECK_PARK seconds, else 60.
     park: Duration,
     /// When the glass dims: once fleet would call the session idle. None
     /// while Claude works, once dimmed, or with the dim off.
@@ -707,7 +707,7 @@ impl App {
             asks: VecDeque::new(),
             busy: None,
             quiet: Some(Instant::now()),
-            park: Duration::from_secs(std::env::var("DECK_PARK").ok().and_then(|v| v.parse().ok()).unwrap_or(600)),
+            park: Duration::from_secs(std::env::var("DECK_PARK").ok().and_then(|v| v.parse().ok()).unwrap_or(60)),
             dim_at: None,
             idle_at: Some(Instant::now() + idle),
             idle,

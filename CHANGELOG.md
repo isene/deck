@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.82 (2026-11-29)
+
+- An idle Claude is paused after 1 minute, not 10. Waiting for an answer
+  it woke 54 times a second (about 23 mW) all those 10 minutes.
+
 ## 0.1.81 (2026-11-26)
 
 - An MCP server no longer counts as work. Before, a session with one
