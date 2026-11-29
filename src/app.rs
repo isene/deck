@@ -543,7 +543,7 @@ impl App {
         }
         // Cleared before the drain, so an event sent after it wakes again.
         WAKE.store(false, Ordering::SeqCst);
-        self.drain();
+        let mut drew = key.is_some() | self.drain();
         // A message landed: ask Claude to read it, as fleet's typed prompt
         // would, but whichever pane has the keys. While Claude works,
         // fleet's stop hook hands it over at the end of the turn, so only
@@ -554,6 +554,7 @@ impl App {
             && self.mail.iter().any(|d| fs::read_dir(d).is_ok_and(|mut f| f.next().is_some()))
         {
             self.send(WAKE_PROMPT.to_string());
+            drew = true;
         }
         // Idle long enough: pause Claude. With a job of its own running it
         // stays awake, and is asked again after the same wait.
@@ -573,9 +574,16 @@ impl App {
         // deck stays old, so the check stops; under gluon it never runs.
         if !self.hosted && !self.old && rebuilt() {
             self.draw_foot();
+            drew = true;
         }
+        let before = (self.bar.text().to_string(), self.labels.clone());
         self.draw_bar();
-        self.place_cursor();
+        // The cursor goes back only after something was written. An idle
+        // wake that changed nothing writes nothing, so the terminal and the
+        // X server stay asleep.
+        if drew || (self.bar.text(), &self.labels) != (before.0.as_str(), &before.1) {
+            self.place_cursor();
+        }
     }
 
     pub fn running(&self) -> bool { self.running }
@@ -766,10 +774,13 @@ impl App {
     // ------------------------------------------------------------------
     // Claude's side
 
-    fn drain(&mut self) {
+    /// True when an event came, so something may have been drawn.
+    fn drain(&mut self) -> bool {
         let (mut answer, mut log, mut status) = (false, false, false);
         let mut fresh = false;
+        let mut got = false;
         while let Ok(e) = self.rx.try_recv() {
+            got = true;
             match e {
                 Event::Init { session, model, version } => {
                     self.s.id = session;
@@ -966,6 +977,7 @@ impl App {
         if self.asks.front().is_some_and(|a| a.1 == "AskUserQuestion") {
             self.ask_questions();
         }
+        got
     }
 
     /// A box at the top right (herald), only while another window is in

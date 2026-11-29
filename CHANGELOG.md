@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.83 (2026-11-29)
+
+- An idle wake that changed nothing no longer sends the cursor again.
+  Under gluon that came every 10 s and woke the terminal and the X
+  server for nothing.
+
 ## 0.1.82 (2026-11-29)
 
 - An idle Claude is paused after 1 minute, not 10. Waiting for an answer
