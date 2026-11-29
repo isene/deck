@@ -1,6 +1,6 @@
 # deck
 
-![Rust](https://img.shields.io/badge/language-Rust-orange) ![Unlicense](https://img.shields.io/badge/license-Unlicense-green) [![Fe2O3](https://img.shields.io/badge/suite-Fe%E2%82%82O%E2%82%83-b7410e)](https://github.com/isene/fe2o3)
+![Rust](https://img.shields.io/badge/language-Rust-orange) ![Unlicense](https://img.shields.io/badge/license-Unlicense-green) [![Fe2O3](https://img.shields.io/badge/suite-Fe%E2%82%82O%E2%82%83-b7410e)](https://github.com/isene/fe2o3) [![Energy: A](https://img.shields.io/badge/energy-A-008700)](https://github.com/isene/grade#grades-measured)
 
 A paned terminal front for Claude Code. Part of the
 [Fe2O3](https://github.com/isene/fe2o3) Rust terminal suite.
