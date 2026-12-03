@@ -217,6 +217,13 @@ pub struct App {
     step: Instant,
     /// deck was built again since it started; the foot says so.
     old: bool,
+    /// A restart waits for one empty look at the keys: the next wait is
+    /// zero, and only a wait that brings nothing lets it go ahead.
+    due: bool,
+    /// Set when deck ends its loop to start again on the new binary.
+    again: bool,
+    /// A turn ended since the last wake; a restart may come now.
+    turn_over: bool,
     /// The clock time of the session's open ETA, as fleet shows it; read
     /// at the start and at the end of each turn.
     eta: String,
@@ -298,7 +305,29 @@ pub fn run() {
         let key = Input::getchr(Some(wait));
         app.after_wait(key);
     }
+    // The session to open again: its tag while that still names it, else its id.
+    let again = app.again.then(|| {
+        let s = &app.s;
+        s.tags.iter().find(|t| session::find(Some(t.as_str())).is_ok_and(|f| f.id == s.id)).cloned().unwrap_or(s.id.clone())
+    });
+    if again.is_some() {
+        app.claude.end();
+    }
     finish(app);
+    if let Some(arg) = again {
+        restart(&arg);
+    }
+}
+
+/// Run the rebuilt deck in this process on the same session, as `deck
+/// <tag>` by hand would. The pid stays, so the window and fleet keep it.
+fn restart(arg: &str) -> ! {
+    use std::os::unix::process::CommandExt;
+    let err = match fs::read_link("/proc/self/exe") {
+        Ok(p) => Command::new(p.to_string_lossy().trim_end_matches(" (deleted)")).arg(arg).exec(),
+        Err(e) => e,
+    };
+    quit(&format!("deck could not restart: {err}. Run: deck {arg}"))
 }
 
 /// Open the session `arg` names (a tag or an id), or a new one in `dir`
@@ -520,6 +549,9 @@ impl App {
     /// once to pause an idle Claude. Hidden under gluon, the bar is not on
     /// screen, so Claude's output alone wakes it while it works.
     pub fn before_wait(&self) -> u64 {
+        if self.due {
+            return 0;
+        }
         let wait = match (self.busy, self.quiet) {
             (Some(_), _) if self.hidden => 86400,
             (Some(_), _) => 1,
@@ -532,6 +564,14 @@ impl App {
     }
 
     pub fn after_wait(&mut self, key: Option<String>) {
+        let (was_old, due) = (self.old, std::mem::take(&mut self.due));
+        // Nothing came in the zero wait: no key or wake is queued, so the
+        // restart loses nothing.
+        if due && key.is_none() && self.free_to_restart() {
+            self.again = true;
+            self.running = false;
+            return;
+        }
         if let Some(k) = key.as_deref() {
             if k == "RESIZE" {
                 if Crust::terminal_size() != self.size {
@@ -579,6 +619,11 @@ impl App {
             self.draw_foot();
             drew = true;
         }
+        // Old: start again on the new binary, the moment it turns old or a
+        // turn ends, when that loses nothing. A key or wake that came
+        // meanwhile is handled first, and the check made again after it.
+        let turn_over = std::mem::take(&mut self.turn_over);
+        self.due = self.old && (due || !was_old || turn_over) && self.free_to_restart();
         let before = (self.bar.text().to_string(), self.labels.clone());
         self.draw_bar();
         // The cursor goes back only after something was written. An idle
@@ -590,6 +635,21 @@ impl App {
     }
 
     pub fn running(&self) -> bool { self.running }
+
+    /// Nothing is lost by a restart now: no turn, no command of Claude's,
+    /// nothing typed or asked, and a session that can be opened again.
+    /// Under gluon the binary is gluon's, so never. The /proc read comes
+    /// last, so it runs only when all else holds.
+    fn free_to_restart(&self) -> bool {
+        !self.hosted
+            && self.busy.is_none()
+            && self.bg.is_empty()
+            && self.input.is_empty()
+            && self.asks.is_empty()
+            && self.ended.is_none()
+            && (self.s.resume || !self.turns.is_empty())
+            && !self.claude.has_children()
+    }
 
     /// Under gluon: the tab names to start the top bar with.
     pub fn set_tab_line(&mut self, tabs: Option<String>) {
@@ -725,6 +785,9 @@ impl App {
             idle,
             step: Instant::now(),
             old: false,
+            due: false,
+            again: false,
+            turn_over: false,
             eta,
             ended: None,
             mail: Vec::new(),
@@ -941,6 +1004,7 @@ impl App {
                         self.start(text);
                     } else if self.pushed.is_empty() {
                         self.busy = None;
+                        self.turn_over = true;
                         self.quiet = Some(Instant::now());
                         if let Some(next) = self.waiting.pop_front() {
                             self.send(next);

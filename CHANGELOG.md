@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.85 (2026-12-03)
+
+- A rebuilt deck restarts itself on the same session, as `deck <tag>`
+  by hand would. It waits until no turn runs, Claude runs no command,
+  and the prompt is empty. It looks when it sees the rebuild and when a
+  turn ends, never on a timer. A key already typed is taken first, and
+  stops the restart. The process keeps its pid, so the window stays.
+
 ## 0.1.84 (2026-11-29)
 
 - An answer that a stop hook sent back no longer stays in the answer

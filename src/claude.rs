@@ -427,6 +427,25 @@ impl Claude {
             let _ = self.child.wait();
         }
     }
+
+    /// End it and wait until it is gone, so a deck started next finds the
+    /// session free. SIGTERM lets Claude Code close as on a quit; after
+    /// two seconds it is killed. Runs only for a restart, never idle.
+    pub fn end(&mut self) {
+        self.go_on();
+        self.stdin = None;
+        unsafe {
+            libc::kill(self.child.id() as i32, libc::SIGTERM);
+        }
+        for _ in 0..100 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// Wake the screen: it drains the events waiting for it.
@@ -574,6 +593,18 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(!later.pause());
         later.stop(true);
+        // A restart ends it and waits until it is gone: a paused one at once,
+        // one that will not take SIGTERM after two seconds.
+        let mut paused = start("exec sleep 30");
+        assert!(paused.pause());
+        let t = std::time::Instant::now();
+        paused.end();
+        assert!(paused.child.try_wait().unwrap().is_some());
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        let mut stubborn = start("trap '' TERM; exec sleep 30");
+        stubborn.end();
+        assert!(stubborn.child.try_wait().unwrap().is_some());
+        assert!(t.elapsed() >= std::time::Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

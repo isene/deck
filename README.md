@@ -37,6 +37,11 @@ user@host ~/src/myproject [Opus 5.5 high] [12%] ...
   ends.
 - The bottom row runs the `statusLine` command from Claude Code's
   settings, after each turn, with deck's version at the right.
+- When deck is rebuilt, it restarts itself on the same session, as
+  `deck <tag>` would. It waits until no turn runs, no command or
+  background job of Claude's runs, and the prompt is empty. It checks
+  when it sees the rebuild and when a turn ends, never on a timer. A key
+  typed meanwhile is kept, and under gluon it never restarts.
 - The answer pane takes the session's background from fleet's
   `~/.fleetrc` (`session <tag> <workspace> <colour>`). C-B picks a new
   one in `prism` and keeps it there.
