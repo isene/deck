@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.86 (2026-12-04)
+
+- Under gluon, a session with fewer than ten turns of its own shows the
+  last turns of the sessions before it in the same folder. gluon starts a
+  fresh session each morning, and PgUp found nothing of the day before.
+  It reads once, at start (39 ms on gluon's 197 MB transcript).
+
 ## 0.1.85 (2026-12-03)
 
 - A rebuilt deck restarts itself on the same session, as `deck <tag>`

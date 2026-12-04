@@ -216,7 +216,48 @@ const MOST: u64 = 32 << 20;
 
 /// Read only the end of the transcript: they reach hundreds of megabytes.
 pub fn last(id: &str) -> Last {
-    let Some(path) = transcript(id) else { return Last::default() };
+    transcript(id).map(|p| last_of(&p)).unwrap_or_default()
+}
+
+/// The folder Claude Code keeps a directory's transcripts in.
+fn project_dir(cwd: &str) -> PathBuf {
+    let name: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    home().join(".claude/projects").join(name)
+}
+
+/// A session with fewer than ten turns of its own shows the last turns
+/// of the sessions before it in the same directory too. gluon starts a
+/// fresh session each morning, and its pane kept nothing of the day before.
+pub fn with_earlier(id: &str, cwd: &str, l: Last) -> Last {
+    let mut old: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(project_dir(cwd))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p.file_stem().is_some_and(|s| s != id))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    old.sort_by(|a, b| b.0.cmp(&a.0));
+    fill(l, old.into_iter().map(|(_, p)| p))
+}
+
+/// Put the last turns of the older transcripts, newest first, in front
+/// of the turns in `l` until there are ten.
+fn fill(mut l: Last, older: impl Iterator<Item = PathBuf>) -> Last {
+    for path in older {
+        let room = TURNS.saturating_sub(l.turns.len());
+        if room == 0 {
+            break;
+        }
+        let o = last_of(&path);
+        let cut = o.turns.len().saturating_sub(room);
+        l.turns.splice(0..0, o.turns.into_iter().skip(cut));
+        l.times.splice(0..0, o.times.into_iter().skip(cut));
+    }
+    l
+}
+
+fn last_of(path: &std::path::Path) -> Last {
     let Ok(mut f) = fs::File::open(path) else { return Last::default() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let mut span = 2 << 20;
@@ -545,6 +586,27 @@ mod tests {
         assert!(looks_like_id(&id));
         assert_eq!(&id[14..15], "4");
         assert_ne!(id, new_id());
+    }
+
+    #[test]
+    fn a_short_session_fills_up_from_the_one_before() {
+        let dir = std::env::temp_dir().join(format!("deck-fill-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let line = |kind: &str, text: &str| match kind {
+            "u" => format!(r#"{{"type":"user","message":{{"role":"user","content":"{text}"}}}}"#),
+            _ => format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#),
+        };
+        let old: Vec<String> = (1..=12).flat_map(|i| [line("u", &format!("p{i}")), line("a", &format!("a{i}"))]).collect();
+        fs::write(dir.join("old.jsonl"), old.join("\n") + "\n").unwrap();
+        let own = Last { turns: vec![("today".into(), "sweep".into())], times: vec![5], ..Last::default() };
+        let l = fill(own, [dir.join("old.jsonl")].into_iter());
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(l.turns.len(), 10);
+        assert_eq!(l.turns[0], ("p4".into(), "a4".into()));
+        assert_eq!(l.turns[8], ("p12".into(), "a12".into()));
+        assert_eq!(l.turns[9], ("today".into(), "sweep".into()));
+        assert_eq!(l.times.len(), 10);
+        assert_eq!(l.times[9], 5);
     }
 
     #[test]

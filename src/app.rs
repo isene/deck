@@ -346,7 +346,11 @@ fn open(mut s: session::Session, dir: Option<&str>, mail: Option<&str>) -> Resul
     } else if let Some(d) = dir {
         s.cwd = d.to_string();
     }
-    let last = if s.resume { session::last(&s.id) } else { session::Last::default() };
+    let mut last = if s.resume { session::last(&s.id) } else { session::Last::default() };
+    // Under gluon (the only caller with `mail`), the folder holds only its sessions.
+    if mail.is_some() {
+        last = session::with_earlier(&s.id, &s.cwd, last);
+    }
     let errors = format!("{}/deck-{}.err", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()), std::process::id());
     let file = fs::File::create(&errors).map_err(|e| format!("{errors}: {e}"))?;
     // HL_RAW: the style hook leaves the HyperList drawing to deck, which
