@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.87 (2026-12-04)
+
+- A reopened session shows its last 30 turns, up from ten: about a day
+  in gluon's pane, where ten reached back 11 hours. It reads once, at
+  start: 142 ms on gluon's transcripts.
+- A prompt that starts with gluon's on-screen block (the sweep, a tab
+  switch) shows again when the session is reopened, without the block.
+  Before, the whole turn was left out, the sweep's answer with it.
+
 ## 0.1.86 (2026-12-04)
 
 - Under gluon, a session with fewer than ten turns of its own shows the

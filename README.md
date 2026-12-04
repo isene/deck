@@ -17,7 +17,7 @@ user@host ~/src/myproject [Opus 5.5 high] [12%] ...
 
 - The answer gets the big pane. New text comes in at the bottom, as in a
   terminal, and PgUp/PgDn scroll back. While you read further up, the
-  pane stays where you are. A reopened session shows its last ten turns.
+  pane stays where you are. A reopened session shows its last 30 turns.
   Under gluon, a session with fewer turns fills up from the sessions
   before it, so the morning's fresh session still shows yesterday's answers.
 - Each tool call is one line in the log on the right: ✓ when it worked,

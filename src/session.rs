@@ -209,9 +209,11 @@ pub struct Last {
     pub context: u64,
 }
 
-/// How many past turns a reopened session shows.
-const TURNS: usize = 10;
-/// Ten turns lie 1 to 30 MB from the end of the transcripts measured.
+/// How many past turns a reopened session shows: about a day in gluon's
+/// pane, with its two sweeps (Geir, 4 Dec 2026; ten reached back 11 hours).
+const TURNS: usize = 30;
+/// The most read from the end of a transcript: ten turns lay 1 to 30 MB
+/// from the end of the ones measured.
 const MOST: u64 = 32 << 20;
 
 /// Read only the end of the transcript: they reach hundreds of megabytes.
@@ -225,7 +227,7 @@ fn project_dir(cwd: &str) -> PathBuf {
     home().join(".claude/projects").join(name)
 }
 
-/// A session with fewer than ten turns of its own shows the last turns
+/// A session with fewer than `TURNS` turns of its own shows the last turns
 /// of the sessions before it in the same directory too. gluon starts a
 /// fresh session each morning, and its pane kept nothing of the day before.
 pub fn with_earlier(id: &str, cwd: &str, l: Last) -> Last {
@@ -242,7 +244,7 @@ pub fn with_earlier(id: &str, cwd: &str, l: Last) -> Last {
 }
 
 /// Put the last turns of the older transcripts, newest first, in front
-/// of the turns in `l` until there are ten.
+/// of the turns in `l` until there are `TURNS`.
 fn fill(mut l: Last, older: impl Iterator<Item = PathBuf>) -> Last {
     for path in older {
         let room = TURNS.saturating_sub(l.turns.len());
@@ -337,6 +339,12 @@ pub fn last_in<'a>(lines: impl Iterator<Item = &'a str>) -> Last {
                         p => p.to_string(),
                     },
                     None => text.trim().to_string(),
+                };
+                // gluon's sweep and tab switches send what was on screen
+                // first; the prompt is what follows it.
+                let t = match t.strip_prefix("<on-screen").and_then(|r| r.split_once("</on-screen>")) {
+                    Some((_, rest)) => rest.trim().to_string(),
+                    None => t,
                 };
                 let t = t.as_str();
                 if t.is_empty() || t.starts_with('<') || t.starts_with('[') || t.starts_with("Stop hook feedback") {
@@ -596,22 +604,30 @@ mod tests {
             "u" => format!(r#"{{"type":"user","message":{{"role":"user","content":"{text}"}}}}"#),
             _ => format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#),
         };
-        let old: Vec<String> = (1..=12).flat_map(|i| [line("u", &format!("p{i}")), line("a", &format!("a{i}"))]).collect();
+        let old: Vec<String> = (1..=TURNS + 2).flat_map(|i| [line("u", &format!("p{i}")), line("a", &format!("a{i}"))]).collect();
         fs::write(dir.join("old.jsonl"), old.join("\n") + "\n").unwrap();
         let own = Last { turns: vec![("today".into(), "sweep".into())], times: vec![5], ..Last::default() };
         let l = fill(own, [dir.join("old.jsonl")].into_iter());
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(l.turns.len(), 10);
+        assert_eq!(l.turns.len(), TURNS);
         assert_eq!(l.turns[0], ("p4".into(), "a4".into()));
-        assert_eq!(l.turns[8], ("p12".into(), "a12".into()));
-        assert_eq!(l.turns[9], ("today".into(), "sweep".into()));
-        assert_eq!(l.times.len(), 10);
-        assert_eq!(l.times[9], 5);
+        assert_eq!(l.turns[TURNS - 2], (format!("p{}", TURNS + 2), format!("a{}", TURNS + 2)));
+        assert_eq!(l.turns[TURNS - 1], ("today".into(), "sweep".into()));
+        assert_eq!(l.times.len(), TURNS);
+        assert_eq!(l.times[TURNS - 1], 5);
     }
 
     #[test]
-    fn a_reopened_session_keeps_the_last_ten_turns() {
-        let lines: Vec<String> = (0..12)
+    fn a_prompt_after_an_on_screen_block_is_kept_without_it() {
+        let p = r#"{"type":"user","message":{"content":"<on-screen app=\"gluon\">\nNow: Friday\n</on-screen>\nWhat should I do?"}}"#;
+        let a = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Six things."}]}}"#;
+        let l = last_in([p, a].into_iter());
+        assert_eq!(l.turns, vec![("What should I do?".to_string(), "Six things.".to_string())]);
+    }
+
+    #[test]
+    fn a_reopened_session_keeps_the_last_turns() {
+        let lines: Vec<String> = (0..TURNS + 2)
             .flat_map(|i| {
                 [
                     format!(r#"{{"type":"user","message":{{"content":"p{i}"}}}}"#),
@@ -621,9 +637,9 @@ mod tests {
             })
             .collect();
         let l = last_in(lines.iter().map(String::as_str));
-        assert_eq!(l.turns.len(), 10);
+        assert_eq!(l.turns.len(), TURNS);
         assert_eq!(l.turns[0], ("p2".into(), "a2".into()));
-        assert_eq!(l.turns[9], ("p11".into(), "a11".into()));
+        assert_eq!(l.turns[TURNS - 1], (format!("p{}", TURNS + 1), format!("a{}", TURNS + 1)));
     }
 
     #[test]
