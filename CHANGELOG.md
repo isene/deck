@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.88 (2026-12-10)
+
+- At the prompt with an open ETA, the top bar says "● ETA 16:30", not
+  "● 16:30": a time alone did not say what it was.
+
 ## 0.1.87 (2026-12-04)
 
 - A reopened session shows its last 30 turns, up from ten: about a day

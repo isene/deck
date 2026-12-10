@@ -1952,7 +1952,7 @@ impl App {
         } else if waits {
             // Work of its own runs to that time: the clock says so alone.
             let c = if session::late(&self.eta, &clock()) { RED } else { ETA };
-            style::fg(&format!("● {}", self.eta), c)
+            style::fg(&format!("● ETA {}", self.eta), c)
         } else if self.idle_at.is_none() {
             style::fg("○ idle", IDLE)
         } else {
