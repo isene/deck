@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.89 (2026-12-11)
+
+- A phone message no longer comes twice. Syncthing first writes each
+  file as a hidden temp file; deck woke on it, took it as a message and
+  deleted it, so Syncthing fetched the file again. deck now skips dot
+  files and wakes only for a real one. 35 messages came twice since
+  August, 29 of them in gluon's pane.
+
 ## 0.1.88 (2026-12-10)
 
 - At the prompt with an open ETA, the top bar says "● ETA 16:30", not

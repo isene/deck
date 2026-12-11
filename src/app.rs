@@ -427,14 +427,26 @@ fn watch_mail(tag: &str) -> Vec<PathBuf> {
             unsafe { libc::inotify_add_watch(fd, p.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) };
         }
     }
+    let watched = dirs.clone();
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {
-            BUS.store(true, Ordering::SeqCst);
-            claude::wake();
+            // Syncthing closes its hidden temp file before it renames it:
+            // wake for the real file only.
+            if watched.iter().any(|d| fs::read_dir(d).is_ok_and(|r| r.flatten().any(|e| !hidden(&e.path())))) {
+                BUS.store(true, Ordering::SeqCst);
+                claude::wake();
+            }
         }
     });
     dirs
+}
+
+/// A dot file is no message. Syncthing writes each file first as
+/// `.syncthing.<name>.tmp`; taking that one made Syncthing fetch the file
+/// again, so a phone message came twice (11 Dec 2026).
+fn hidden(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -453,7 +465,7 @@ fn take_mail(fleet: &Path, addrs: &[&str]) -> Vec<String> {
     for root in ["bus", "relay"] {
         for addr in addrs {
             let Ok(dir) = fs::read_dir(fleet.join(root).join(addr)) else { continue };
-            let mut files: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
+            let mut files: Vec<PathBuf> = dir.flatten().map(|e| e.path()).filter(|p| !hidden(p)).collect();
             files.sort();
             for f in files {
                 let Ok(text) = fs::read_to_string(&f) else { continue };
@@ -3185,12 +3197,13 @@ mod tests {
     #[test]
     fn mail_is_taken_but_a_phone_command_waits_for_the_hook() {
         let fleet = std::env::temp_dir().join(format!("deck-mail-{}", std::process::id()));
-        for (dir, name, text) in [("bus/fw", "1", "read the brief\n"), ("relay/fw", "2", "! rm -rf x"), ("relay/fw", "3", "hi"), ("bus/other", "4", "not yours")] {
+        for (dir, name, text) in [("bus/fw", "1", "read the brief\n"), ("relay/fw", "2", "! rm -rf x"), ("relay/fw", "3", "hi"), ("bus/other", "4", "not yours"), ("relay/fw", ".syncthing.5.tmp", "twice")] {
             fs::create_dir_all(fleet.join(dir)).unwrap();
             fs::write(fleet.join(dir).join(name), text).unwrap();
         }
         assert_eq!(take_mail(&fleet, &["id", "fw"]), vec!["read the brief", "hi"]);
         assert!(fleet.join("relay/fw/2").exists() && fleet.join("bus/other/4").exists());
+        assert!(fleet.join("relay/fw/.syncthing.5.tmp").exists());
         assert!(!fleet.join("bus/fw/1").exists());
         assert_eq!(fs::read_to_string(fleet.join("log")).unwrap().lines().count(), 2);
         assert!(take_mail(&fleet, &["fw"]).is_empty());
