@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.91 (2026-12-13)
+
+- The log says under each prompt that it went to Anthropic ("· sent to
+  Anthropic"), and turns the line green once Anthropic takes it ("✓
+  Anthropic has it (1.4 s)"), with the seconds since Enter. A line that
+  stays amber means Anthropic never started on the prompt. No new work
+  while idle; one more stream line read per call to the model.
+
 ## 0.1.90 (2026-12-13)
 
 - The bar says where a turn is, from the moment you press Enter:

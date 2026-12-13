@@ -56,6 +56,8 @@ pub enum Event {
     Stage(String),
     /// A call to Anthropic failed and Claude Code tries again; one line on it.
     Retry(String),
+    /// Anthropic took the request and began its answer.
+    Began,
     /// A new status line, drawn by ~/.claude/statusline.sh.
     Status(String),
     /// The background tasks that run now, a few words on each. Claude Code
@@ -88,6 +90,7 @@ pub fn read(v: &Value) -> Vec<Event> {
             out.push(Event::Stage("asking Anthropic".into()));
         }
         "system" if v["subtype"] == "api_retry" => out.push(Event::Retry(retry(v))),
+        "stream_event" if v["event"]["type"] == "message_start" => out.push(Event::Began),
         "stream_event" if v["event"]["type"] == "content_block_start" => {
             let b = &v["event"]["content_block"];
             match b["type"].as_str() {
@@ -220,7 +223,9 @@ fn retry(v: &Value) -> String {
 /// answer as it streams (deck takes the whole answer when it is done).
 /// Only the start of each block says something: the model has begun.
 fn unread(line: &str) -> bool {
-    line.starts_with(r#"{"type":"stream_event""#) && !line.contains(r#""type":"content_block_start""#)
+    line.starts_with(r#"{"type":"stream_event""#)
+        && !line.contains(r#""type":"content_block_start""#)
+        && !line.contains(r#""type":"message_start""#)
 }
 
 /// The first words of the fleet bus hook's text.
@@ -528,6 +533,13 @@ mod tests {
         assert!(unread(r#"{"type":"stream_event","event":{"type":"message_stop"}}"#));
         assert!(!unread(r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}"#));
         assert!(!unread(r#"{"type":"assistant","message":{"content":[]}}"#));
+    }
+
+    #[test]
+    fn the_start_of_an_answer_says_anthropic_took_the_prompt() {
+        let line = r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant"}}}"#;
+        assert!(!unread(line));
+        assert_eq!(ev(line), vec![Event::Began]);
     }
 
     #[test]

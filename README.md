@@ -31,6 +31,8 @@ user@host ~/src/myproject [Opus 5.5 high] [12%] ...
   starts, then "thinking", "writing" or the tool it runs. When a call to
   Anthropic fails and is tried again, the bar turns red and the log gets
   a line such as "⚠ Anthropic: no connection, try 2 of 10".
+- Under each prompt the log says "· sent to Anthropic", which turns into
+  "✓ Anthropic has it (1.4 s)" once Anthropic starts its answer.
 - When an answer gave an ETA for work that goes on after it, the top bar
   shows that time in place of "YOURS" ("● ETA 16:30"), and in
   red once that time has passed. Under gluon it follows "▸ Claude".

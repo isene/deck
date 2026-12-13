@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run deck on a pseudo terminal and check that its bar says where a turn
 has got to: sending, asking Anthropic, a failed call tried again (in red,
-with a line in the tool log), thinking, writing.
+with a line in the tool log), thinking, writing. The tool log says when the
+prompt went to Anthropic and when Anthropic took it.
 
     cargo build && test/stages.py
 
@@ -26,6 +27,7 @@ ID = "11111111-2222-4333-8444-555555555555"
 STEPS = [
     '{"type":"system","subtype":"status","status":"requesting"}',
     '{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1200,"error_status":null,"error":"unknown"}',
+    '{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant"}},"parent_tool_use_id":null}',
     '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}},"parent_tool_use_id":null}',
     '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}},"parent_tool_use_id":null}',
     '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null}',
@@ -74,10 +76,13 @@ def main() -> int:
     os.write(fd, b"go\r")
     got = {}
     got["sending at once"] = b"sending 0:0" in read(fd, 1.3)
-    got["asking Anthropic"] = b"asking Anthropic" in read(fd, 1.5)
+    seen = read(fd, 1.5)
+    got["asking Anthropic"] = b"asking Anthropic" in seen
+    got["sent to Anthropic in the log"] = b"sent to Anthropic" in seen
     seen = read(fd, 1.5)
     got["a failed call in the log"] = b"Anthropic: no connection, try 1 of 10" in seen
     got["retrying in red"] = b"203m" in seen and b"retrying" in seen
+    got["Anthropic has it in the log"] = b"Anthropic has it (" in read(fd, 1.5)
     got["thinking"] = b"thinking 0:0" in read(fd, 3.0)
     got["writing"] = b"writing 0:0" in read(fd, 1.5)
     got["the answer"] = b"done" in read(fd, 2.0)

@@ -130,6 +130,9 @@ enum Line {
     Rewrite(String),
     /// A call to Anthropic failed and is tried again.
     Retry(String),
+    /// The prompt went to Anthropic; the seconds from Enter until
+    /// Anthropic took it, once it has.
+    Ack(Option<f32>),
     Stopped,
     Ended,
 }
@@ -222,6 +225,8 @@ pub struct App {
     /// "thinking" or "writing". Red after a failed call, until the next stage.
     phase: String,
     trouble: bool,
+    /// Where this turn's "sent to Anthropic" line is in the log.
+    ack: Option<usize>,
     /// deck was built again since it started; the foot says so.
     old: bool,
     /// A restart waits for one empty look at the keys: the next wait is
@@ -808,6 +813,7 @@ impl App {
             idle,
             step: Instant::now(),
             phase: String::new(),
+            ack: None,
             trouble: false,
             old: false,
             due: false,
@@ -939,10 +945,24 @@ impl App {
                     log = true;
                 }
                 Event::Stage(s) => {
+                    // The turn's first request gets a line in the log, which
+                    // turns green once Anthropic takes it.
+                    if self.ack.is_none() && s == "asking Anthropic" {
+                        self.log.push(Line::Ack(None));
+                        self.ack = Some(self.log.len() - 1);
+                        log = true;
+                    }
                     self.phase = s;
                     self.trouble = false;
                     self.step = Instant::now();
                     status = true;
+                }
+                Event::Began => {
+                    let took = self.busy.map_or(0.0, |b| b.elapsed().as_secs_f32());
+                    if let Some(Line::Ack(t @ None)) = self.ack.and_then(|i| self.log.get_mut(i)) {
+                        *t = Some(took);
+                        log = true;
+                    }
                 }
                 Event::Retry(t) => {
                     self.phase = "retrying".into();
@@ -1278,6 +1298,7 @@ impl App {
         // Until Claude Code sends the request, deck alone has the prompt.
         self.phase = "sending".into();
         self.trouble = false;
+        self.ack = None;
         self.detail = false;
         self.fill_answer(true);
         self.fill_side();
@@ -2625,6 +2646,8 @@ fn log_line(l: &Line) -> String {
         Line::Note(n) => style::dim(&format!("  {}", first(n))),
         Line::Rewrite(r) => style::fg(&format!("↻ rewrite: {r}"), AMBER),
         Line::Retry(t) => style::fg(&format!("⚠ {t}"), RED),
+        Line::Ack(None) => format!("{} sent to Anthropic", style::fg("·", AMBER)),
+        Line::Ack(Some(t)) => format!("{} Anthropic has it ({t:.1} s)", style::fg("✓", GREEN)),
         Line::Stopped => style::fg("✗ stopped", RED),
         Line::Ended => style::fg("✗ Claude Code ended", RED),
     }
