@@ -128,6 +128,8 @@ enum Line {
     Tool(Tool),
     Note(String),
     Rewrite(String),
+    /// A call to Anthropic failed and is tried again.
+    Retry(String),
     Stopped,
     Ended,
 }
@@ -215,6 +217,11 @@ pub struct App {
     idle: Duration,
     /// When the step Claude is on began: a tool call, its end, or a note.
     step: Instant,
+    /// Where the turn has got to, for the bar when no tool runs: "sending"
+    /// until Claude Code sends the request, then "asking Anthropic",
+    /// "thinking" or "writing". Red after a failed call, until the next stage.
+    phase: String,
+    trouble: bool,
     /// deck was built again since it started; the foot says so.
     old: bool,
     /// A restart waits for one empty look at the keys: the next wait is
@@ -800,6 +807,8 @@ impl App {
             idle_at: Some(Instant::now() + idle),
             idle,
             step: Instant::now(),
+            phase: String::new(),
+            trouble: false,
             old: false,
             due: false,
             again: false,
@@ -885,6 +894,8 @@ impl App {
                 }
                 Event::Done { id, failed, output } => {
                     self.step = Instant::now();
+                    // The tool's result goes back to the model next.
+                    self.phase = "thinking".into();
                     if let Some(t) = self.log.iter_mut().rev().find_map(|l| match l {
                         Line::Tool(t) if t.id == id => Some(t),
                         _ => None,
@@ -926,6 +937,20 @@ impl App {
                     }
                     self.log.push(Line::Rewrite(t));
                     log = true;
+                }
+                Event::Stage(s) => {
+                    self.phase = s;
+                    self.trouble = false;
+                    self.step = Instant::now();
+                    status = true;
+                }
+                Event::Retry(t) => {
+                    self.phase = "retrying".into();
+                    self.trouble = true;
+                    self.step = Instant::now();
+                    self.log.push(Line::Retry(t));
+                    log = true;
+                    status = true;
                 }
                 Event::Stopped => {
                     self.log.push(Line::Stopped);
@@ -1250,6 +1275,9 @@ impl App {
             print!("{}", style::dim_seq(false));
         }
         self.step = Instant::now();
+        // Until Claude Code sends the request, deck alone has the prompt.
+        self.phase = "sending".into();
+        self.trouble = false;
         self.detail = false;
         self.fill_answer(true);
         self.fill_side();
@@ -1951,7 +1979,7 @@ impl App {
             let (tools, running) = self.turn_tools();
             let mut st = format!("● working {}:{:02} · {} tool{}", s / 60, s % 60, tools, if tools == 1 { "" } else { "s" });
             let p = self.step.elapsed().as_secs();
-            let step = running.unwrap_or("thinking");
+            let step = running.unwrap_or(if self.phase.is_empty() { "thinking" } else { &self.phase });
             st += &format!(" · {step} {}:{:02}", p / 60, p % 60);
             // Claude reads a prompt sent mid-turn only between two steps.
             if !self.pushed.is_empty() {
@@ -1960,7 +1988,7 @@ impl App {
             if !self.waiting.is_empty() {
                 st += &format!(" · {} waiting", self.waiting.len());
             }
-            style::fg(&st, WORKING)
+            style::fg(&st, if self.trouble && running.is_none() { RED } else { WORKING })
         } else if waits {
             // Work of its own runs to that time: the clock says so alone.
             let c = if session::late(&self.eta, &clock()) { RED } else { ETA };
@@ -2051,7 +2079,7 @@ impl App {
         } else if let Some(t0) = self.busy {
             let (tools, running) = self.turn_tools();
             let at = time(self.step.elapsed().as_secs());
-            let step: String = running.unwrap_or("think").chars().take(w - 1 - at.len()).collect();
+            let step: String = running.unwrap_or(if self.phase.is_empty() { "think" } else { &self.phase }).chars().take(w - 1 - at.len()).collect();
             v.push("WORKING".into());
             v.push(time(t0.elapsed().as_secs()));
             v.push(format!("{tools} TOOL{}", if tools == 1 { "" } else { "S" }));
@@ -2596,6 +2624,7 @@ fn log_line(l: &Line) -> String {
         }
         Line::Note(n) => style::dim(&format!("  {}", first(n))),
         Line::Rewrite(r) => style::fg(&format!("↻ rewrite: {r}"), AMBER),
+        Line::Retry(t) => style::fg(&format!("⚠ {t}"), RED),
         Line::Stopped => style::fg("✗ stopped", RED),
         Line::Ended => style::fg("✗ Claude Code ended", RED),
     }

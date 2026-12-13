@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.90 (2026-12-13)
+
+- The bar says where a turn is, from the moment you press Enter:
+  "sending", "asking Anthropic", then "thinking", "writing" or the tool,
+  each with its own clock. A failed call to Anthropic turns the bar red
+  and adds a log line ("⚠ Anthropic: no connection, try 2 of 10"). Before,
+  the bar said "thinking" at once, so a dead network looked like a long
+  think. Claude Code now streams its answer to deck; deck reads the start
+  of each block and drops the rest unparsed. Cost: a few wakes per call
+  to the model while a turn runs, none while idle.
+
 ## 0.1.89 (2026-12-11)
 
 - A phone message no longer comes twice. Syncthing first writes each

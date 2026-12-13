@@ -26,6 +26,11 @@ user@host ~/src/myproject [Opus 5.5 high] [12%] ...
   log line says what the hook found.
 - The top bar names the session's state in fleet's words and colours:
   working (amber), YOURS (bold green), idle (blue) and off (grey-blue).
+- While Claude works, the bar says where the turn is: "sending" until
+  Claude Code has sent your prompt, "asking Anthropic" until the model
+  starts, then "thinking", "writing" or the tool it runs. When a call to
+  Anthropic fails and is tried again, the bar turns red and the log gets
+  a line such as "⚠ Anthropic: no connection, try 2 of 10".
 - When an answer gave an ETA for work that goes on after it, the top bar
   shows that time in place of "YOURS" ("● ETA 16:30"), and in
   red once that time has passed. Under gluon it follows "▸ Claude".

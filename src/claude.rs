@@ -50,6 +50,12 @@ pub enum Event {
     Answer { text: String, failed: bool, window: u64 },
     /// Use of the plan's limits, in percent, and when the week's resets.
     Limits { hours: f64, week: f64, week_reset: u64 },
+    /// Where the turn has got to since the last step: "asking Anthropic"
+    /// once Claude Code sends the request, "thinking" or "writing" once
+    /// the model answers, or the tool it is writing a call for.
+    Stage(String),
+    /// A call to Anthropic failed and Claude Code tries again; one line on it.
+    Retry(String),
     /// A new status line, drawn by ~/.claude/statusline.sh.
     Status(String),
     /// The background tasks that run now, a few words on each. Claude Code
@@ -77,6 +83,19 @@ pub fn read(v: &Value) -> Vec<Event> {
         "system" if v["subtype"] == "task_notification" => {
             let block = format!("<task-notification><status>{}</status><summary>{}</summary>", s(v, "status"), s(v, "summary"));
             out.extend(task_end(&block).map(Event::TaskEnd));
+        }
+        "system" if v["subtype"] == "status" && v["status"] == "requesting" => {
+            out.push(Event::Stage("asking Anthropic".into()));
+        }
+        "system" if v["subtype"] == "api_retry" => out.push(Event::Retry(retry(v))),
+        "stream_event" if v["event"]["type"] == "content_block_start" => {
+            let b = &v["event"]["content_block"];
+            match b["type"].as_str() {
+                Some("thinking") | Some("redacted_thinking") => out.push(Event::Stage("thinking".into())),
+                Some("text") => out.push(Event::Stage("writing".into())),
+                Some("tool_use") | Some("server_tool_use") => out.push(Event::Stage(s(b, "name"))),
+                _ => {}
+            }
         }
         "system" if v["subtype"] == "init" => {
             out.push(Event::Init {
@@ -180,6 +199,28 @@ pub fn read(v: &Value) -> Vec<Event> {
         _ => {}
     }
     out
+}
+
+/// Claude Code's report of a failed call to Anthropic, as one line short
+/// enough for the tool log: "Anthropic: no connection, try 2 of 10".
+fn retry(v: &Value) -> String {
+    let what = match (v["error_status"].as_u64(), v["error"].as_str()) {
+        (Some(code), Some(e)) if !e.is_empty() && e != "unknown" => format!("error {code} ({e})"),
+        (Some(code), _) => format!("error {code}"),
+        (None, _) => "no connection".to_string(),
+    };
+    format!(
+        "Anthropic: {what}, try {} of {}",
+        v["attempt"].as_u64().unwrap_or(0),
+        v["max_retries"].as_u64().unwrap_or(0)
+    )
+}
+
+/// A line deck has no use for, known without parsing it: a piece of the
+/// answer as it streams (deck takes the whole answer when it is done).
+/// Only the start of each block says something: the model has begun.
+fn unread(line: &str) -> bool {
+    line.starts_with(r#"{"type":"stream_event""#) && !line.contains(r#""type":"content_block_start""#)
 }
 
 /// The first words of the fleet bus hook's text.
@@ -289,6 +330,10 @@ impl Claude {
         cmd.arg("--replay-user-messages");
         // Each hook's output, for the messages the fleet bus hook hands over.
         cmd.arg("--include-hook-events");
+        // The start of each block of the answer as it streams, and the
+        // moment the request goes out: the bar says where a turn has got
+        // to. The pieces in between are dropped unparsed (`unread`).
+        cmd.arg("--include-partial-messages");
         // Permission questions come to deck instead of being refused.
         cmd.args(["--permission-prompts", "host"]);
         cmd.args([if resume { "--resume" } else { "--session-id" }, id]);
@@ -320,7 +365,7 @@ impl Claude {
             for line in BufReader::new(out).lines() {
                 let Ok(line) = line else { break };
                 // Every hook run reports twice; only fleet mail is read.
-                if line.contains(r#""subtype":"hook_"#) && !line.contains(MAIL) {
+                if line.contains(r#""subtype":"hook_"#) && !line.contains(MAIL) || unread(&line) {
                     continue;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
@@ -463,6 +508,33 @@ mod tests {
 
     fn ev(s: &str) -> Vec<Event> {
         read(&serde_json::from_str(s).unwrap())
+    }
+
+    #[test]
+    fn each_stage_of_a_call_to_the_model_is_said() {
+        let stage = |s: &str| vec![Event::Stage(s.into())];
+        assert_eq!(ev(r#"{"type":"system","subtype":"status","status":"requesting"}"#), stage("asking Anthropic"));
+        let block = |b: &str| format!(r#"{{"type":"stream_event","event":{{"type":"content_block_start","index":0,"content_block":{b}}},"parent_tool_use_id":null}}"#);
+        assert_eq!(ev(&block(r#"{"type":"thinking","thinking":""}"#)), stage("thinking"));
+        assert_eq!(ev(&block(r#"{"type":"text","text":""}"#)), stage("writing"));
+        assert_eq!(ev(&block(r#"{"type":"tool_use","id":"t1","name":"Bash","input":{}}"#)), stage("Bash"));
+        // A subagent's model calls are its Task's business.
+        assert!(ev(&block(r#"{"type":"text","text":""}"#).replace(r#""parent_tool_use_id":null"#, r#""parent_tool_use_id":"t9""#)).is_empty());
+    }
+
+    #[test]
+    fn the_pieces_of_a_streaming_answer_are_dropped_unread() {
+        assert!(unread(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}}"#));
+        assert!(unread(r#"{"type":"stream_event","event":{"type":"message_stop"}}"#));
+        assert!(!unread(r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}"#));
+        assert!(!unread(r#"{"type":"assistant","message":{"content":[]}}"#));
+    }
+
+    #[test]
+    fn a_failed_call_to_anthropic_is_one_line() {
+        let r = |status: &str, error: &str| ev(&format!(r#"{{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":3500,"error_status":{status},"error":"{error}"}}"#));
+        assert_eq!(r("null", "unknown"), vec![Event::Retry("Anthropic: no connection, try 2 of 10".into())]);
+        assert_eq!(r("529", "overloaded_error"), vec![Event::Retry("Anthropic: error 529 (overloaded_error), try 2 of 10".into())]);
     }
 
     #[test]
