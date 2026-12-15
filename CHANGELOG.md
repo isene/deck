@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.92 (2026-12-15)
+
+- A turn that Anthropic refuses, or that ends on an error, now says why.
+  Before, deck showed only "✗ stopped" when Anthropic's safety filter
+  blocked an answer, as if the user had pressed Esc. Esc still reads
+  "✗ stopped". No new work while idle.
+
 ## 0.1.91 (2026-12-13)
 
 - The log says under each prompt that it went to Anthropic ("· sent to

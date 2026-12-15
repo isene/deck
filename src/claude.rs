@@ -58,6 +58,8 @@ pub enum Event {
     Retry(String),
     /// Anthropic took the request and began its answer.
     Began,
+    /// Why the turn fails: an error from Anthropic, or its safety filter.
+    Why(String),
     /// A new status line, drawn by ~/.claude/statusline.sh.
     Status(String),
     /// The background tasks that run now, a few words on each. Claude Code
@@ -68,6 +70,9 @@ pub enum Event {
     /// The process ended.
     Gone,
 }
+
+/// Shown when Claude Code gives no words of its own for a refusal.
+pub const REFUSED: &str = "Anthropic's safety filter stopped this answer. Try other words in a new session, or change the model.";
 
 /// The events in one line of Claude Code's output.
 pub fn read(v: &Value) -> Vec<Event> {
@@ -90,6 +95,14 @@ pub fn read(v: &Value) -> Vec<Event> {
             out.push(Event::Stage("asking Anthropic".into()));
         }
         "system" if v["subtype"] == "api_retry" => out.push(Event::Retry(retry(v))),
+        "system" if v["subtype"] == "model_refusal_no_fallback" => out.push(Event::Why(REFUSED.into())),
+        "assistant" if v["is_api_error_message"] == true => {
+            let texts = v["message"]["content"].as_array().into_iter().flatten().map(|b| s(b, "text"));
+            let why = texts.collect::<Vec<_>>().join("\n").trim().to_string();
+            if !why.is_empty() {
+                out.push(Event::Why(why));
+            }
+        }
         "stream_event" if v["event"]["type"] == "message_start" => out.push(Event::Began),
         "stream_event" if v["event"]["type"] == "content_block_start" => {
             let b = &v["event"]["content_block"];
@@ -193,9 +206,14 @@ pub fn read(v: &Value) -> Vec<Event> {
                 .as_object()
                 .and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())
                 .unwrap_or(0);
+            let refused = v["stop_reason"] == "refusal";
+            let text = s(v, "result");
+            if refused && text.trim().is_empty() {
+                out.push(Event::Why(REFUSED.into()));
+            }
             out.push(Event::Answer {
-                text: s(v, "result"),
-                failed: v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success",
+                text,
+                failed: refused || v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success",
                 window,
             });
         }
@@ -598,6 +616,16 @@ mod tests {
         let end = ev(r#"{"type":"result","subtype":"success","is_error":false,"result":"Short now.",
             "modelUsage":{"claude-opus-5-5":{"contextWindow":1000000}}}"#);
         assert_eq!(end, vec![Event::Answer { text: "Short now.".into(), failed: false, window: 1_000_000 }]);
+    }
+
+    #[test]
+    fn a_refusal_and_an_api_error_say_why() {
+        let why = |t: &str| vec![Event::Why(t.into())];
+        assert_eq!(ev(r#"{"type":"system","subtype":"model_refusal_no_fallback","content":""}"#), why(REFUSED));
+        assert_eq!(ev(r#"{"type":"assistant","is_api_error_message":true,"message":{"content":[{"type":"text","text":"API Error: flagged"}]}}"#),
+            why("API Error: flagged"));
+        assert_eq!(ev(r#"{"type":"result","subtype":"success","is_error":true,"stop_reason":"refusal","result":""}"#),
+            vec![Event::Why(REFUSED.into()), Event::Answer { text: String::new(), failed: true, window: 0 }]);
     }
 
     #[test]

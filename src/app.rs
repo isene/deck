@@ -186,6 +186,8 @@ pub struct App {
     /// Where the last reply under a prompt starts in the turn's `said`,
     /// while that reply is the latest thing Claude did.
     said_cut: Option<usize>,
+    /// Why the running turn fails, until it ends.
+    why: Option<String>,
     /// How hard Claude thinks: settings.json's effortLevel at start, then
     /// the last /effort sent. Claude Code does not say it in its stream.
     effort: String,
@@ -792,6 +794,7 @@ impl App {
             picked: None,
             asked: false,
             said_cut: None,
+            why: None,
             effort: settings_effort(),
             version: String::new(),
             context: last.context,
@@ -964,6 +967,12 @@ impl App {
                         log = true;
                     }
                 }
+                // The fullest account wins: Claude Code's own words beat ours.
+                Event::Why(t) => {
+                    if self.why.is_none() || t != claude::REFUSED {
+                        self.why = Some(t);
+                    }
+                }
                 Event::Retry(t) => {
                     self.phase = "retrying".into();
                     self.trouble = true;
@@ -1034,6 +1043,7 @@ impl App {
                     status = true;
                 }
                 Event::Answer { text, failed, window } => {
+                    let text = or_why(text, failed, self.why.take());
                     if window > 0 && window != self.window {
                         self.window = window;
                         remember_window(&self.model, window);
@@ -2498,6 +2508,14 @@ fn unsay(said: &mut Option<String>, cut: usize) -> Option<String> {
     Some(old)
 }
 
+/// The text of an ended turn: its answer, or why it failed without one.
+fn or_why(text: String, failed: bool, why: Option<String>) -> String {
+    match why {
+        Some(w) if failed && text.trim().is_empty() => w,
+        _ => text,
+    }
+}
+
 fn end_turn(turns: &mut Vec<Turn>, text: String, failed: bool, log_at: usize) -> bool {
     if turns.last().is_some_and(|t| t.answer.is_some()) {
         if text.trim().is_empty() {
@@ -3562,6 +3580,14 @@ mod tests {
         let mut t = Turn { prompt: "· nap ended".into(), answer: None, said: None, failed: false, log_at: 0, drawn: None, at: 0 };
         assert_eq!(crust::strip_ansi(&turn_text(&mut t, 80)), "…");
         assert_eq!(crust::strip_ansi(&prompt_lines("build it\n· nap ended")), "› build it\n· nap ended");
+    }
+
+    #[test]
+    fn a_failed_turn_without_an_answer_says_why() {
+        let why = || Some("flagged".to_string());
+        assert_eq!(or_why(String::new(), true, why()), "flagged");
+        assert_eq!(or_why(String::new(), true, None), "");
+        assert_eq!(or_why("Done.".into(), false, why()), "Done.");
     }
 
     #[test]
