@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.93 (2026-12-17)
+
+- The end of a background task is one short line again. A task with no
+  description is named by its whole command, and the lines of a script
+  showed in both panes as if they were prompts. deck now shows the
+  first line, cut at 60 characters.
+
 ## 0.1.92 (2026-12-15)
 
 - A turn that Anthropic refuses, or that ends on an error, now says why.

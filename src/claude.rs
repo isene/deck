@@ -256,12 +256,32 @@ pub const MAIL: &str = "Messages delivered via the fleet bus";
 pub fn task_end(text: &str) -> Option<String> {
     let rest = text.trim().strip_prefix("<task-notification>")?;
     let part = |tag: &str| rest.split(&format!("<{tag}>")).nth(1).and_then(|r| r.split("</").next());
-    let name = part("summary").and_then(|s| s.split('"').nth(1)).unwrap_or("background task");
+    // The name sits between the first and the last quote: a command run
+    // without a description is its own name, quotes and all.
+    let name = part("summary")
+        .and_then(|s| Some(&s[s.find('"')? + 1..s.rfind('"')?]))
+        .map(first_line)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "background task".into());
     let how = match part("status") {
         Some("completed") | None => "ended",
         Some(other) => other,
     };
     Some(format!("· {name} {how}"))
+}
+
+/// The first line with text in it, up to 60 characters, and "…" when there
+/// was more. A whole script as a task's name put its other lines in the
+/// log as if the user had typed them.
+fn first_line(s: &str) -> String {
+    const MOST: usize = 60;
+    let mut lines = s.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or("");
+    let mut out: String = first.chars().take(MOST).collect();
+    if lines.next().is_some() || first.chars().count() > MOST {
+        out.push('…');
+    }
+    out
 }
 
 pub fn mail(text: &str) -> Option<String> {
@@ -573,6 +593,11 @@ mod tests {
         assert_eq!(task_end(t).as_deref(), Some("· bar test ended"));
         assert_eq!(task_end(&t.replace("completed</status>", "failed</status>")).as_deref(), Some("· bar test failed"));
         assert_eq!(task_end("scrot"), None);
+        // A script with no description is its own name: one line, cut.
+        let script = "<task-notification><status>completed</status><summary>Background command \"\nfrom PIL import Image\ns.save('x.png')\" completed</summary>";
+        assert_eq!(task_end(script).as_deref(), Some("· from PIL import Image… ended"));
+        let quoted = "<task-notification><status>completed</status><summary>Background command \"grep -n \"a b\" f\" completed</summary>";
+        assert_eq!(task_end(quoted).as_deref(), Some("· grep -n \"a b\" f ended"));
         let live = r#"{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed","summary":"Background command \"nap\" completed (exit code 0)"}"#;
         assert_eq!(ev(live), vec![Event::TaskEnd("· nap ended".into())]);
     }
