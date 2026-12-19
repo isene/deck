@@ -458,9 +458,13 @@ impl Claude {
 
     /// The process ids of the commands it runs.
     fn children(&self) -> Vec<i32> {
-        let tasks = std::fs::read_dir(format!("/proc/{}/task", self.child.id()));
-        let lists = tasks.into_iter().flatten().flatten();
-        let lists = lists.filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok());
+        let pid = self.child.id();
+        let tasks: Vec<_> = match std::fs::read_dir(format!("/proc/{pid}/task")) {
+            Ok(d) => d.flatten().map(|t| t.path()).collect(),
+            // SlopOS has each thread's file but cannot list the folder.
+            Err(_) => vec![format!("/proc/{pid}/task/{pid}").into()],
+        };
+        let lists = tasks.iter().filter_map(|t| std::fs::read_to_string(t.join("children")).ok());
         lists.flat_map(|c| c.split_whitespace().filter_map(|p| p.parse().ok()).collect::<Vec<_>>()).collect()
     }
 

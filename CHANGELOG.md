@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.94 (2026-12-19)
+
+- On SlopOS the end of a long background job woke nobody. deck stops an idle
+  Claude with SIGSTOP unless it runs a command of its own, and it could not
+  see the command there: SlopOS cannot list `/proc/PID/task`.
+- deck now reads the first thread's `children` file when the folder cannot be
+  listed. On Linux nothing changes.
+
 ## 0.1.93 (2026-12-17)
 
 - The end of a background task is one short line again. A task with no
