@@ -31,6 +31,11 @@ user@host ~/src/myproject [Opus 5.5 high] [12%] ...
   starts, then "thinking", "writing" or the tool it runs. When a call to
   Anthropic fails and is tried again, the bar turns red and the log gets
   a line such as "⚠ Anthropic: no connection, try 2 of 10".
+- While Claude Code compacts a long session, the bar says "compacting".
+  That can take minutes; the log then says "compacted 261k tokens to
+  99k in 3:16". When Anthropic has not started after a minute, the log
+  gives the tokens it must read, the minutes since the last answer (the
+  cache lasts an hour) and Anthropic's status page.
 - Under each prompt the log says "· sent to Anthropic", which turns into
   "✓ Anthropic has it (1.4 s)" once Anthropic starts its answer.
 - When an answer gave an ETA for work that goes on after it, the top bar
