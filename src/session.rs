@@ -41,6 +41,35 @@ pub fn transcript(id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The size in tokens of the last call to the model, and its time in
+/// seconds since 1970, from the end of the session's transcript.
+pub fn last_call(id: &str) -> Option<(u64, u64)> {
+    let mut f = fs::File::open(transcript(id)?).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(8_000_000))).ok()?;
+    let mut text = Vec::new();
+    f.read_to_end(&mut text).ok()?;
+    String::from_utf8_lossy(&text).lines().rev().find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let m = &v["message"];
+        if v["type"] != "assistant" || !m["model"].as_str()?.starts_with("claude") {
+            return None;
+        }
+        let u = &m["usage"];
+        let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[k].as_u64().unwrap_or(0)).sum();
+        Some((used, epoch(v["timestamp"].as_str()?)?))
+    })
+}
+
+/// "2026-12-22T13:31:08.123Z" as seconds since 1970.
+pub fn epoch(ts: &str) -> Option<u64> {
+    let n = |a: usize, b: usize| ts.get(a..b)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 719_469;
+    u64::try_from(days * 86_400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?).ok()
+}
+
 /// The directory a session started in: the first `cwd` in its transcript.
 fn first_cwd(id: &str) -> Option<String> {
     let mut text = Vec::new();

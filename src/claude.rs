@@ -60,6 +60,12 @@ pub enum Event {
     Began,
     /// Why the turn fails: an error from Anthropic, or its safety filter.
     Why(String),
+    /// Why Anthropic may be slow to start on the prompt; one line.
+    Slow(String),
+    /// Anthropic read this many tokens anew, since none were cached.
+    Reread(u64),
+    /// Claude Code shrank the session: tokens before, after, and seconds.
+    Compacted(u64, u64, u64),
     /// A new status line, drawn by ~/.claude/statusline.sh.
     Status(String),
     /// The background tasks that run now, a few words on each. Claude Code
@@ -72,6 +78,9 @@ pub enum Event {
 }
 
 /// Shown when Claude Code gives no words of its own for a refusal.
+/// Tokens read anew in one call that deck reports: a cache that ran out.
+pub const REREAD: u64 = 50_000;
+
 pub const REFUSED: &str = "Anthropic's safety filter stopped this answer. Try other words in a new session, or change the model.";
 
 /// The events in one line of Claude Code's output.
@@ -90,6 +99,14 @@ pub fn read(v: &Value) -> Vec<Event> {
         "system" if v["subtype"] == "task_notification" => {
             let block = format!("<task-notification><status>{}</status><summary>{}</summary>", s(v, "status"), s(v, "summary"));
             out.extend(task_end(&block).map(Event::TaskEnd));
+        }
+        "system" if v["subtype"] == "status" && v["status"] == "compacting" => {
+            out.push(Event::Stage("compacting".into()));
+        }
+        "system" if v["subtype"] == "compact_boundary" => {
+            let m = &v["compact_metadata"];
+            let n = |k: &str| m[k].as_u64().unwrap_or(0);
+            out.push(Event::Compacted(n("pre_tokens"), n("post_tokens"), n("duration_ms") / 1000));
         }
         "system" if v["subtype"] == "status" && v["status"] == "requesting" => {
             out.push(Event::Stage("asking Anthropic".into()));
@@ -149,6 +166,10 @@ pub fn read(v: &Value) -> Vec<Event> {
                 .iter()
                 .map(|k| u[k].as_u64().unwrap_or(0))
                 .sum::<u64>();
+            let anew = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            if anew >= REREAD {
+                out.push(Event::Reread(anew));
+            }
             if used > 0 {
                 out.push(Event::Context(used));
             }
@@ -645,6 +666,20 @@ mod tests {
         let end = ev(r#"{"type":"result","subtype":"success","is_error":false,"result":"Short now.",
             "modelUsage":{"claude-opus-5-5":{"contextWindow":1000000}}}"#);
         assert_eq!(end, vec![Event::Answer { text: "Short now.".into(), failed: false, window: 1_000_000 }]);
+    }
+
+    #[test]
+    fn a_compaction_shows_while_it_runs_and_when_done() {
+        assert_eq!(ev(r#"{"type":"system","subtype":"status","status":"compacting"}"#), vec![Event::Stage("compacting".into())]);
+        let done = ev(r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":261402,"post_tokens":99000,"duration_ms":196000}}"#);
+        assert_eq!(done, vec![Event::Compacted(261_402, 99_000, 196)]);
+    }
+
+    #[test]
+    fn a_large_uncached_read_is_reported() {
+        let call = |anew: u64| ev(&format!(r#"{{"type":"assistant","message":{{"content":[],"usage":{{"input_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":{anew}}}}}}}"#));
+        assert_eq!(call(261_000), vec![Event::Reread(261_000), Event::Context(261_002)]);
+        assert_eq!(call(900), vec![Event::Context(902)]);
     }
 
     #[test]

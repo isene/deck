@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.95 (2026-12-22)
+
+- While Claude Code compacts a long session, the bar says "compacting"
+  with its clock, and the log says how it went ("compacted 261k tokens
+  to 99k in 3:16"). Before, the bar said "asking Anthropic" for minutes,
+  so a compaction looked like a hang and was stopped just before it ended.
+- When Anthropic has not started after a minute, the log says what may
+  hold it up: the tokens to read, how long since the last answer (the
+  cache lasts an hour), and Anthropic's status page.
+- A call where Anthropic read more than 50k tokens anew gets a log line.
+- Cost: nothing while idle. One status page call and one read of the
+  transcript's end, only when a start takes over a minute.
+
 ## 0.1.94 (2026-12-19)
 
 - On SlopOS the end of a long background job woke nobody. deck stops an idle

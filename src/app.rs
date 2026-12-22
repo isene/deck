@@ -130,6 +130,8 @@ enum Line {
     Rewrite(String),
     /// A call to Anthropic failed and is tried again.
     Retry(String),
+    /// Why Anthropic may be slow: no start after a minute, or a large read.
+    Slow(String),
     /// The prompt went to Anthropic; the seconds from Enter until
     /// Anthropic took it, once it has.
     Ack(Option<f32>),
@@ -188,6 +190,8 @@ pub struct App {
     said_cut: Option<usize>,
     /// Why the running turn fails, until it ends.
     why: Option<String>,
+    /// The bar has said why Anthropic is slow on this turn's prompt.
+    slow: bool,
     /// How hard Claude thinks: settings.json's effortLevel at start, then
     /// the last /effort sent. Claude Code does not say it in its stream.
     effort: String,
@@ -617,6 +621,18 @@ impl App {
         // Cleared before the drain, so an event sent after it wakes again.
         WAKE.store(false, Ordering::SeqCst);
         let mut drew = key.is_some() | self.drain();
+        // A minute and Anthropic has not started: say what may hold it up,
+        // once a turn. The facts come from a thread: one read of the
+        // transcript's end and one call to Anthropic's status page.
+        if !self.slow && self.busy.is_some() && self.phase == "asking Anthropic" && self.step.elapsed() >= SLOW {
+            self.slow = true;
+            let (tx, id, secs) = (self.tx.clone(), self.s.id.clone(), self.step.elapsed().as_secs());
+            std::thread::spawn(move || {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let _ = tx.send(Event::Slow(slow_text(secs, session::last_call(&id), anthropic_status(), now)));
+                claude::wake();
+            });
+        }
         // A message landed: ask Claude to read it, as fleet's typed prompt
         // would, but whichever pane has the keys. While Claude works,
         // fleet's stop hook hands it over at the end of the turn, so only
@@ -795,6 +811,7 @@ impl App {
             asked: false,
             said_cut: None,
             why: None,
+            slow: false,
             effort: settings_effort(),
             version: String::new(),
             context: last.context,
@@ -947,6 +964,9 @@ impl App {
                     self.log.push(Line::Rewrite(t));
                     log = true;
                 }
+                // A compaction sends its own request to Anthropic; the bar
+                // says "compacting" until it ends.
+                Event::Stage(s) if self.phase == "compacting" && (s == "asking Anthropic" || s == "compacting") => {}
                 Event::Stage(s) => {
                     // The turn's first request gets a line in the log, which
                     // turns green once Anthropic takes it.
@@ -972,6 +992,21 @@ impl App {
                     if self.why.is_none() || t != claude::REFUSED {
                         self.why = Some(t);
                     }
+                }
+                Event::Compacted(pre, post, secs) => {
+                    self.log.push(Line::Slow(format!("compacted {}k tokens to {}k in {}:{:02}", pre / 1000, post / 1000, secs / 60, secs % 60)));
+                    self.phase = "asking Anthropic".into();
+                    self.step = Instant::now();
+                    log = true;
+                    status = true;
+                }
+                Event::Slow(t) => {
+                    self.log.push(Line::Slow(t));
+                    log = true;
+                }
+                Event::Reread(n) => {
+                    self.log.push(Line::Slow(format!("Anthropic read {}k tokens anew: none were cached", n / 1000)));
+                    log = true;
                 }
                 Event::Retry(t) => {
                     self.phase = "retrying".into();
@@ -1309,6 +1344,7 @@ impl App {
         self.phase = "sending".into();
         self.trouble = false;
         self.ack = None;
+        self.slow = false;
         self.detail = false;
         self.fill_answer(true);
         self.fill_side();
@@ -2516,6 +2552,30 @@ fn or_why(text: String, failed: bool, why: Option<String>) -> String {
     }
 }
 
+/// How long Anthropic may take to start before deck says why it may wait.
+const SLOW: Duration = Duration::from_secs(60);
+
+/// The line on a slow start: the tokens Anthropic must read, whether its
+/// cache (one hour) still has them, and what Anthropic's status page says.
+fn slow_text(secs: u64, last: Option<(u64, u64)>, status: Option<String>, now: u64) -> String {
+    let mut parts = vec![format!("no start after {secs} s")];
+    if let Some((tokens, at)) = last {
+        let mins = now.saturating_sub(at) / 60;
+        let cache = if mins >= 60 { "cache gone, all read anew" } else { "cache still warm" };
+        parts.push(format!("{}k tokens to read", tokens / 1000));
+        parts.push(format!("last answer {mins} min ago, {cache}"));
+    }
+    parts.push(format!("Anthropic: {}", status.unwrap_or_else(|| "status page did not answer".into())));
+    parts.join(" · ")
+}
+
+/// The one line of Anthropic's status page ("All Systems Operational").
+fn anthropic_status() -> Option<String> {
+    let out = Command::new("curl").args(["-s", "-m", "5", "https://status.claude.com/api/v2/status.json"]).stdin(Stdio::null()).output().ok()?;
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["status"]["description"].as_str().map(str::to_string)
+}
+
 fn end_turn(turns: &mut Vec<Turn>, text: String, failed: bool, log_at: usize) -> bool {
     if turns.last().is_some_and(|t| t.answer.is_some()) {
         if text.trim().is_empty() {
@@ -2664,6 +2724,7 @@ fn log_line(l: &Line) -> String {
         Line::Note(n) => style::dim(&format!("  {}", first(n))),
         Line::Rewrite(r) => style::fg(&format!("↻ rewrite: {r}"), AMBER),
         Line::Retry(t) => style::fg(&format!("⚠ {t}"), RED),
+        Line::Slow(t) => style::fg(&format!("⚠ {t}"), AMBER),
         Line::Ack(None) => format!("{} sent to Anthropic", style::fg("·", AMBER)),
         Line::Ack(Some(t)) => format!("{} Anthropic has it ({t:.1} s)", style::fg("✓", GREEN)),
         Line::Stopped => style::fg("✗ stopped", RED),
@@ -3580,6 +3641,17 @@ mod tests {
         let mut t = Turn { prompt: "· nap ended".into(), answer: None, said: None, failed: false, log_at: 0, drawn: None, at: 0 };
         assert_eq!(crust::strip_ansi(&turn_text(&mut t, 80)), "…");
         assert_eq!(crust::strip_ansi(&prompt_lines("build it\n· nap ended")), "› build it\n· nap ended");
+    }
+
+    #[test]
+    fn a_slow_start_says_what_may_hold_it_up() {
+        let now = 10_000_000;
+        let warm = slow_text(60, Some((261_402, now - 38 * 60)), Some("All Systems Operational".into()), now);
+        assert_eq!(warm, "no start after 60 s · 261k tokens to read · last answer 38 min ago, cache still warm · Anthropic: All Systems Operational");
+        let cold = slow_text(61, Some((261_402, now - 2 * 3600)), None, now);
+        assert!(cold.contains("120 min ago, cache gone") && cold.ends_with("status page did not answer"));
+        assert_eq!(slow_text(60, None, Some("Minor Service Outage".into()), now), "no start after 60 s · Anthropic: Minor Service Outage");
+        assert_eq!(session::epoch("2026-12-22T13:31:08.123Z"), Some(1_797_946_268));
     }
 
     #[test]
