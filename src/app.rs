@@ -1005,8 +1005,14 @@ impl App {
                     log = true;
                 }
                 Event::Reread(n) => {
-                    self.log.push(Line::Slow(format!("Anthropic read {}k tokens anew: none were cached", n / 1000)));
-                    log = true;
+                    // The transcript does not have this call yet, so its last
+                    // one is from before the break. A new session has none,
+                    // and there an empty cache is no news.
+                    if let Some((_, at)) = session::last_call(&self.s.id) {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        self.log.push(Line::Slow(reread_text(n, at, now)));
+                        log = true;
+                    }
                 }
                 Event::Retry(t) => {
                     self.phase = "retrying".into();
@@ -2555,6 +2561,11 @@ fn or_why(text: String, failed: bool, why: Option<String>) -> String {
 /// How long Anthropic may take to start before deck says why it may wait.
 const SLOW: Duration = Duration::from_secs(60);
 
+/// The line on a session Anthropic had to read whole again.
+fn reread_text(tokens: u64, last: u64, now: u64) -> String {
+    format!("Anthropic read {}k tokens anew: none were cached after a {} min break", tokens / 1000, now.saturating_sub(last) / 60)
+}
+
 /// The line on a slow start: the tokens Anthropic must read, whether its
 /// cache (one hour) still has them, and what Anthropic's status page says.
 fn slow_text(secs: u64, last: Option<(u64, u64)>, status: Option<String>, now: u64) -> String {
@@ -3646,6 +3657,7 @@ mod tests {
     #[test]
     fn a_slow_start_says_what_may_hold_it_up() {
         let now = 10_000_000;
+        assert_eq!(reread_text(92_453, now - 200 * 60, now), "Anthropic read 92k tokens anew: none were cached after a 200 min break");
         let warm = slow_text(60, Some((261_402, now - 38 * 60)), Some("All Systems Operational".into()), now);
         assert_eq!(warm, "no start after 60 s · 261k tokens to read · last answer 38 min ago, cache still warm · Anthropic: All Systems Operational");
         let cold = slow_text(61, Some((261_402, now - 2 * 3600)), None, now);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.96 (2026-12-23)
+
+- The line on tokens read anew shows only when none were cached, once a
+  call, and names the break: "none were cached after a 200 min break".
+  Before, it also showed when part of the session was cached. A new
+  session no longer gets the line.
+- Cost: nothing while idle. One read of the transcript's end per line.
+
 ## 0.1.95 (2026-12-22)
 
 - While Claude Code compacts a long session, the bar says "compacting"

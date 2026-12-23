@@ -62,7 +62,7 @@ pub enum Event {
     Why(String),
     /// Why Anthropic may be slow to start on the prompt; one line.
     Slow(String),
-    /// Anthropic read this many tokens anew, since none were cached.
+    /// Anthropic read this many tokens anew, and none from its cache.
     Reread(u64),
     /// Claude Code shrank the session: tokens before, after, and seconds.
     Compacted(u64, u64, u64),
@@ -120,7 +120,16 @@ pub fn read(v: &Value) -> Vec<Event> {
                 out.push(Event::Why(why));
             }
         }
-        "stream_event" if v["event"]["type"] == "message_start" => out.push(Event::Began),
+        // Once a call, where the "assistant" lines repeat the usage per block.
+        "stream_event" if v["event"]["type"] == "message_start" => {
+            out.push(Event::Began);
+            let u = &v["event"]["message"]["usage"];
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            let anew = n("cache_creation_input_tokens");
+            if anew >= REREAD && n("cache_read_input_tokens") == 0 {
+                out.push(Event::Reread(anew));
+            }
+        }
         "stream_event" if v["event"]["type"] == "content_block_start" => {
             let b = &v["event"]["content_block"];
             match b["type"].as_str() {
@@ -166,10 +175,6 @@ pub fn read(v: &Value) -> Vec<Event> {
                 .iter()
                 .map(|k| u[k].as_u64().unwrap_or(0))
                 .sum::<u64>();
-            let anew = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
-            if anew >= REREAD {
-                out.push(Event::Reread(anew));
-            }
             if used > 0 {
                 out.push(Event::Context(used));
             }
@@ -677,9 +682,13 @@ mod tests {
 
     #[test]
     fn a_large_uncached_read_is_reported() {
-        let call = |anew: u64| ev(&format!(r#"{{"type":"assistant","message":{{"content":[],"usage":{{"input_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":{anew}}}}}}}"#));
-        assert_eq!(call(261_000), vec![Event::Reread(261_000), Event::Context(261_002)]);
-        assert_eq!(call(900), vec![Event::Context(902)]);
+        let call = |cached: u64, anew: u64| ev(&format!(r#"{{"type":"stream_event","event":{{"type":"message_start","message":{{"usage":{{"input_tokens":2,"cache_read_input_tokens":{cached},"cache_creation_input_tokens":{anew}}}}}}}}}"#));
+        assert_eq!(call(0, 261_000), vec![Event::Began, Event::Reread(261_000)]);
+        assert_eq!(call(0, 900), vec![Event::Began]);
+        // Part of it was cached: no line.
+        assert_eq!(call(40_000, 60_000), vec![Event::Began]);
+        // The finished message repeats the usage for each block: no second line.
+        assert_eq!(ev(r#"{"type":"assistant","message":{"content":[],"usage":{"input_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":261000}}}"#), vec![Event::Context(261_002)]);
     }
 
     #[test]
